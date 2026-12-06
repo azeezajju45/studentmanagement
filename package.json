@@ -1,0 +1,30 @@
+{
+  "name": "student-management-system",
+  "version": "1.0.0",
+  "description": "Student Management REST API and CampusRoster Portal built with Node.js, Express.js, and MySQL",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "db:check": "node server.js --check-db",
+    "test:postman": "newman run postman_collection.json"
+  },
+  "keywords": [
+    "student-management",
+    "rest-api",
+    "nodejs",
+    "expressjs",
+    "mysql",
+    "postman"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.1.0",
+    "mysql2": "^3.14.0"
+  },
+  "devDependencies": {
+    "newman": "^6.2.1"
+  }
+}

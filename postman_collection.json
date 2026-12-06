@@ -1,0 +1,453 @@
+{
+  "info": {
+    "_postman_id": "6f2e1d9c-7b55-4a12-a8c4-31f6d9e0b101",
+    "name": "Student Management REST API",
+    "description": "Self-contained Postman Collection v2.1 for testing Node.js, Express.js, and MySQL Student Management REST APIs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:5000",
+      "type": "string"
+    },
+    {
+      "key": "createdStudentId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "testStudentCode",
+      "value": "STU-2026-999",
+      "type": "string"
+    },
+    {
+      "key": "testStudentEmail",
+      "value": "jordan.taylor.test@campus.edu",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health & Database Connectivity",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('MySQL database is connected', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(body.database).to.eql('connected');",
+              "  pm.expect(body.databaseName).to.eql('student_management');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "health"]
+        }
+      }
+    },
+    {
+      "name": "2. Retrieve All Students",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Returns student array with count', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(body.data).to.be.an('array');",
+              "  pm.expect(body.count).to.eql(body.data.length);",
+              "  if (body.data.length > 0) {",
+              "    pm.expect(body.data[0]).to.have.all.keys('id', 'fullName', 'studentId', 'email', 'phone', 'course', 'dob', 'createdAt', 'updatedAt');",
+              "  }",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/students",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students"]
+        }
+      }
+    },
+    {
+      "name": "3. Register New Student",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 201 Created', function () {",
+              "  pm.response.to.have.status(201);",
+              "});",
+              "pm.test('Location header and created student returned', function () {",
+              "  pm.response.to.have.header('Location');",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(body.data.id).to.be.a('number');",
+              "  pm.expect(body.data.studentId).to.eql(pm.collectionVariables.get('testStudentCode'));",
+              "  pm.expect(body.data.dob).to.eql('2004-07-19');",
+              "  pm.collectionVariables.set('createdStudentId', String(body.data.id));",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Jordan Taylor\",\n  \"studentId\": \"{{testStudentCode}}\",\n  \"email\": \"{{testStudentEmail}}\",\n  \"phone\": \"+1 (555) 890-1234\",\n  \"course\": \"Software Engineering\",\n  \"dob\": \"2004-07-19\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/students",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students"]
+        }
+      }
+    },
+    {
+      "name": "4. Register Student - Validation Error (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 400 Bad Request', function () {",
+              "  pm.response.to.have.status(400);",
+              "});",
+              "pm.test('Returns field-level validation errors', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(false);",
+              "  pm.expect(body.errors).to.have.property('fullName');",
+              "  pm.expect(body.errors).to.have.property('email');",
+              "  pm.expect(body.errors).to.have.property('dob');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"\",\n  \"studentId\": \"BAD\",\n  \"email\": \"not-an-email\",\n  \"phone\": \"123\",\n  \"course\": \"\",\n  \"dob\": \"2099-01-01\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/students",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students"]
+        }
+      }
+    },
+    {
+      "name": "5. Register Student - Duplicate Conflict (409)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 409 Conflict', function () {",
+              "  pm.response.to.have.status(409);",
+              "});",
+              "pm.test('Returns duplicate studentId error', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(false);",
+              "  pm.expect(body.errors).to.have.property('studentId');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Duplicate Tester\",\n  \"studentId\": \"{{testStudentCode}}\",\n  \"email\": \"unique.other@campus.edu\",\n  \"phone\": \"+1 (555) 890-9999\",\n  \"course\": \"Mathematics\",\n  \"dob\": \"2004-03-10\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/students",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students"]
+        }
+      }
+    },
+    {
+      "name": "6. Retrieve Student by ID",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Returns created student record', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(String(body.data.id)).to.eql(pm.collectionVariables.get('createdStudentId'));",
+              "  pm.expect(body.data.fullName).to.eql('Jordan Taylor');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/students/{{createdStudentId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students", "{{createdStudentId}}"]
+        }
+      }
+    },
+    {
+      "name": "7. Search Students by Query",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Search finds created student', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(body.count).to.be.at.least(1);",
+              "  const match = body.data.find(s => s.studentId === pm.collectionVariables.get('testStudentCode'));",
+              "  pm.expect(match).to.be.an('object');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/students?search={{testStudentCode}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students"],
+          "query": [
+            {
+              "key": "search",
+              "value": "{{testStudentCode}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "8. Retrieve Invalid ID (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 400 for non-numeric ID', function () {",
+              "  pm.response.to.have.status(400);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/students/invalid-id",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students", "invalid-id"]
+        }
+      }
+    },
+    {
+      "name": "9. Update Student (PUT)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Updated student fields persisted', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(body.data.fullName).to.eql('Jordan M. Taylor');",
+              "  pm.expect(body.data.course).to.eql('Data Science & AI');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Jordan M. Taylor\",\n  \"studentId\": \"{{testStudentCode}}\",\n  \"email\": \"{{testStudentEmail}}\",\n  \"phone\": \"+1 (555) 890-5678\",\n  \"course\": \"Data Science & AI\",\n  \"dob\": \"2004-07-19\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/students/{{createdStudentId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students", "{{createdStudentId}}"]
+        }
+      }
+    },
+    {
+      "name": "10. Partial Update Student (PATCH)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Only patched field updated while preserving others', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(body.data.course).to.eql('Computer Science');",
+              "  pm.expect(body.data.fullName).to.eql('Jordan M. Taylor');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"course\": \"Computer Science\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/students/{{createdStudentId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students", "{{createdStudentId}}"]
+        }
+      }
+    },
+    {
+      "name": "11. Delete Student (DELETE)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Deleted student record returned', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(String(body.data.id)).to.eql(pm.collectionVariables.get('createdStudentId'));",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/students/{{createdStudentId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students", "{{createdStudentId}}"]
+        }
+      }
+    },
+    {
+      "name": "12. Verify Student Deleted (404)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 404 Not Found after deletion', function () {",
+              "  pm.response.to.have.status(404);",
+              "});",
+              "pm.test('Response indicates record not found', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(false);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/students/{{createdStudentId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "students", "{{createdStudentId}}"]
+        }
+      }
+    }
+  ]
+}
