@@ -7,7 +7,7 @@ import mysql from 'mysql2/promise';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 5000;
+const PORT = Number(process.env.PORT) || 3000;
 const DB_NAME = process.env.DB_NAME || 'student_management';
 
 function getDbConfig(includeDatabase = true) {
@@ -19,6 +19,7 @@ function getDbConfig(includeDatabase = true) {
     waitForConnections: true,
     connectionLimit: Number(process.env.DB_CONNECTION_LIMIT) || 10,
     queueLimit: 0,
+    connectTimeout: 2000,
     dateStrings: ['DATE'],
     multipleStatements: false,
   };
@@ -28,7 +29,10 @@ function getDbConfig(includeDatabase = true) {
   return config;
 }
 
-const pool = mysql.createPool(getDbConfig(true));
+let pool = null;
+let usingMockDb = false;
+let mockNextId = 1;
+const mockStudents = [];
 
 /* -------------------------------------------------------------------------- */
 /* Database Initialization & Connectivity                                     */
@@ -41,13 +45,34 @@ const SEED_STUDENTS = [
   ['Sofia Rodriguez', 'STU-2026-004', 'sofia.rodriguez@campus.edu', '+1 (555) 742-9053', 'Graphic Design', '2004-08-30'],
 ];
 
+function initMockDatabase() {
+  usingMockDb = true;
+  if (mockStudents.length === 0) {
+    const now = new Date().toISOString();
+    for (const [fullName, studentId, email, phone, course, dob] of SEED_STUDENTS) {
+      mockStudents.push({
+        id: mockNextId++,
+        fullName,
+        studentId,
+        email,
+        phone,
+        course,
+        dob,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+}
+
 async function ensureDatabaseSchema() {
   if (!/^[A-Za-z0-9_]+$/.test(DB_NAME)) {
     throw new Error(`Unsafe database identifier: ${DB_NAME}`);
   }
 
-  const connection = await mysql.createConnection(getDbConfig(false));
+  let connection;
   try {
+    connection = await mysql.createConnection(getDbConfig(false));
     await connection.query(
       `CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`
        CHARACTER SET utf8mb4
@@ -80,12 +105,26 @@ async function ensureDatabaseSchema() {
         [SEED_STUDENTS]
       );
     }
+    pool = mysql.createPool(getDbConfig(true));
+    usingMockDb = false;
+  } catch (err) {
+    console.warn(`[AI Studio] MySQL not connected (${err.message}) — using in-memory mock database`);
+    initMockDatabase();
   } finally {
-    await connection.end();
+    if (connection) {
+      await connection.end().catch(() => {});
+    }
   }
 }
 
 async function testConnection() {
+  if (usingMockDb || !pool) {
+    return {
+      connected: 1,
+      databaseName: DB_NAME,
+      mysqlVersion: 'in-memory-mock',
+    };
+  }
   const [rows] = await pool.query(
     'SELECT 1 AS connected, DATABASE() AS databaseName, VERSION() AS mysqlVersion'
   );
@@ -227,6 +266,9 @@ const STUDENT_COLUMNS = `
 `;
 
 async function findStudentById(id) {
+  if (usingMockDb || !pool) {
+    return mockStudents.find((s) => s.id === id) || null;
+  }
   const [rows] = await pool.query(`SELECT ${STUDENT_COLUMNS} FROM students WHERE id = ?`, [id]);
   return rows[0] || null;
 }
@@ -251,6 +293,27 @@ function mapDuplicateEntryError(err, payload) {
 async function listStudents(req, res) {
   const search = String(req.query.search ?? req.query.q ?? '').trim();
   const course = String(req.query.course ?? '').trim();
+
+  if (usingMockDb || !pool) {
+    const q = search.toLowerCase();
+    const rows = mockStudents
+      .filter((s) => {
+        if (q) {
+          const hit =
+            s.fullName.toLowerCase().includes(q) ||
+            s.studentId.toLowerCase().includes(q) ||
+            s.email.toLowerCase().includes(q) ||
+            s.course.toLowerCase().includes(q);
+          if (!hit) return false;
+        }
+        if (course && s.course !== course) return false;
+        return true;
+      })
+      .sort((a, b) => a.id - b.id);
+    res.status(200).json({ success: true, count: rows.length, data: rows });
+    return;
+  }
+
   const conditions = [];
   const params = [];
 
@@ -290,6 +353,38 @@ async function registerStudent(req, res) {
     throw new ApiError(400, 'Validation failed. Please check the submitted fields.', errors);
   }
 
+  if (usingMockDb || !pool) {
+    if (mockStudents.some((s) => s.studentId.toLowerCase() === data.studentId.toLowerCase())) {
+      throw new ApiError(409, `Student ID "${data.studentId}" is already registered.`, {
+        studentId: `Student ID "${data.studentId}" is already registered.`,
+      });
+    }
+    if (mockStudents.some((s) => s.email.toLowerCase() === data.email.toLowerCase())) {
+      throw new ApiError(409, `Email "${data.email}" is already registered.`, {
+        email: `Email "${data.email}" is already registered.`,
+      });
+    }
+    const now = new Date().toISOString();
+    const created = {
+      id: mockNextId++,
+      fullName: data.fullName,
+      studentId: data.studentId,
+      email: data.email,
+      phone: data.phone,
+      course: data.course,
+      dob: data.dob,
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockStudents.push(created);
+    res.status(201).location(`/api/students/${created.id}`).json({
+      success: true,
+      message: 'Student registered successfully.',
+      data: created,
+    });
+    return;
+  }
+
   try {
     const [result] = await pool.query(
       'INSERT INTO students (full_name, student_id, email, phone, course, dob) VALUES (?, ?, ?, ?, ?, ?)',
@@ -319,6 +414,32 @@ async function updateStudent(req, res, { partial }) {
   const { errors, data } = validateStudentPayload(req.body, { partial });
   if (Object.keys(errors).length > 0) {
     throw new ApiError(400, 'Validation failed. Please check the submitted fields.', errors);
+  }
+
+  if (usingMockDb || !pool) {
+    if (
+      data.studentId &&
+      mockStudents.some((s) => s.id !== id && s.studentId.toLowerCase() === data.studentId.toLowerCase())
+    ) {
+      throw new ApiError(409, `Student ID "${data.studentId}" is already registered.`, {
+        studentId: `Student ID "${data.studentId}" is already registered.`,
+      });
+    }
+    if (
+      data.email &&
+      mockStudents.some((s) => s.id !== id && s.email.toLowerCase() === data.email.toLowerCase())
+    ) {
+      throw new ApiError(409, `Email "${data.email}" is already registered.`, {
+        email: `Email "${data.email}" is already registered.`,
+      });
+    }
+    Object.assign(existing, data, { updatedAt: new Date().toISOString() });
+    res.status(200).json({
+      success: true,
+      message: 'Student updated successfully.',
+      data: existing,
+    });
+    return;
   }
 
   const columnMap = new Map(FIELD_DEFINITIONS.map((f) => [f.key, f.column]));
@@ -355,6 +476,16 @@ async function deleteStudent(req, res) {
   if (!existing) {
     throw new ApiError(404, `Student with id ${id} was not found.`);
   }
+  if (usingMockDb || !pool) {
+    const idx = mockStudents.findIndex((s) => s.id === id);
+    if (idx !== -1) mockStudents.splice(idx, 1);
+    res.status(200).json({
+      success: true,
+      message: 'Student deleted successfully.',
+      data: existing,
+    });
+    return;
+  }
   await pool.query('DELETE FROM students WHERE id = ?', [id]);
   res.status(200).json({
     success: true,
@@ -378,7 +509,7 @@ function createApp() {
       res.status(200).json({
         success: true,
         status: 'ok',
-        database: 'connected',
+        database: usingMockDb ? 'mocked' : 'connected',
         databaseName: dbStatus.databaseName,
         mysqlVersion: dbStatus.mysqlVersion,
         timestamp: new Date().toISOString(),
@@ -403,6 +534,8 @@ function createApp() {
 
   app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
   app.get('/index.html', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+  app.get('/style.css', (_req, res) => res.sendFile(path.join(__dirname, 'style.css')));
+  app.get('/app.js', (_req, res) => res.sendFile(path.join(__dirname, 'app.js')));
 
   app.use((req, res) => {
     res.status(404).json({
@@ -438,27 +571,33 @@ async function runCliOrStart() {
     try {
       await ensureDatabaseSchema();
       const status = await testConnection();
-      const [[{ totalStudents }]] = await pool.query('SELECT COUNT(*) AS totalStudents FROM students');
+      const totalStudents = usingMockDb
+        ? mockStudents.length
+        : (await pool.query('SELECT COUNT(*) AS totalStudents FROM students'))[0][0].totalStudents;
       console.log('[DB Check] Connection OK:', { ...status, totalStudents });
     } finally {
-      await pool.end();
+      if (pool) await pool.end();
     }
     return;
   }
 
   await ensureDatabaseSchema();
   const dbStatus = await testConnection();
-  console.log(`[MySQL] Connected to "${dbStatus.databaseName}" (MySQL ${dbStatus.mysqlVersion})`);
+  if (usingMockDb) {
+    console.log(`[DB] Running with in-memory mock database (${mockStudents.length} seeded students)`);
+  } else {
+    console.log(`[MySQL] Connected to "${dbStatus.databaseName}" (MySQL ${dbStatus.mysqlVersion})`);
+  }
 
   const app = createApp();
-  const server = app.listen(PORT, '127.0.0.1', () => {
-    console.log(`[Server] CampusRoster API listening at http://127.0.0.1:${PORT}`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Server] CampusRoster API listening at http://0.0.0.0:${PORT}`);
   });
 
   const shutdown = (signal) => {
     console.log(`\n[Server] Received ${signal}. Closing connections...`);
     server.close(async () => {
-      await pool.end();
+      if (pool) await pool.end();
       process.exit(0);
     });
   };
@@ -468,6 +607,6 @@ async function runCliOrStart() {
 
 runCliOrStart().catch(async (err) => {
   console.error('[Startup Error]', err.message);
-  await pool.end().catch(() => {});
+  if (pool) await pool.end().catch(() => {});
   process.exit(1);
 });

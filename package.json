@@ -7,6 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "build": "node --check server.js && node --check app.js",
+    "lint": "node --check server.js && node --check app.js",
     "db:check": "node server.js --check-db",
     "test:postman": "newman run postman_collection.json"
   },

@@ -3,6 +3,20 @@
 
   const STORAGE_KEY = 'campusledger_sms_data_v1';
   const SESSION_KEY = 'campusledger_sms_session_v1';
+  const THEME_KEY = 'campusledger_theme_v1';
+
+  const GRADE_POINTS = {
+    'A': 4.0,
+    'A-': 3.7,
+    'B+': 3.3,
+    'B': 3.0,
+    'B-': 2.7,
+    'C+': 2.3,
+    'C': 2.0,
+    'C-': 1.7,
+    'D': 1.0,
+    'F': 0.0
+  };
 
   const state = {
     banner: null,
@@ -15,8 +29,40 @@
     limit: 10,
     mobileMenuOpen: false,
     adminSidebarOpen: false,
-    searchDebounceTimer: null
+    searchDebounceTimer: null,
+    selectedIds: new Set(),
+    simCredits: 12,
+    simGpa: 3.7,
+    cmdOpen: false,
+    cmdQuery: '',
+    cmdActiveIdx: 0,
+    theme: 'light'
   };
+
+  function initTheme() {
+    try {
+      const saved = window.localStorage.getItem(THEME_KEY);
+      state.theme = saved === 'dark' ? 'dark' : 'light';
+    } catch {
+      state.theme = 'light';
+    }
+    document.documentElement.setAttribute('data-theme', state.theme);
+  }
+
+  function toggleTheme() {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    try {
+      window.localStorage.setItem(THEME_KEY, state.theme);
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  function renderThemeToggleBtn() {
+    const isDark = state.theme === 'dark';
+    return `<button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle color theme">${isDark ? 'Light Mode' : 'Dark Mode'}</button>`;
+  }
 
   // ==========================================================================
   // Pure JS Helpers: Escaping, Sanitization & Validation
@@ -287,10 +333,176 @@
       address: u.address || null,
       course: u.course || null,
       year_of_study: u.year_of_study ? Number(u.year_of_study) : null,
+      enrollments: Array.isArray(u.enrollments) ? u.enrollments : [],
       profile_completed: u.role === 'student' ? isProfileComplete(u) : true,
       created_at: u.created_at,
       updated_at: u.updated_at
     };
+  }
+
+  function computeStudentMetrics(student) {
+    const courses = Array.isArray(student.enrollments) ? student.enrollments : [];
+    if (courses.length === 0) {
+      return { gpa: null, totalCredits: 0, avgAttendance: null, courseCount: 0, standing: 'No Courses' };
+    }
+    let weightedSum = 0;
+    let totalCredits = 0;
+    let attSum = 0;
+    for (const c of courses) {
+      const cr = Math.max(1, Number(c.credits) || 3);
+      const pts = GRADE_POINTS[c.grade] !== undefined ? GRADE_POINTS[c.grade] : 3.0;
+      weightedSum += pts * cr;
+      totalCredits += cr;
+      attSum += Math.min(100, Math.max(0, Number(c.attendance) || 0));
+    }
+    const gpa = totalCredits > 0 ? weightedSum / totalCredits : 0;
+    const avgAttendance = Math.round(attSum / courses.length);
+    let standing = 'Good Standing';
+    if (gpa >= 3.7) standing = 'Dean’s List';
+    else if (gpa < 2.5) standing = 'Academic Watch';
+    return { gpa, totalCredits, avgAttendance, courseCount: courses.length, standing };
+  }
+
+  async function seedSampleCohort() {
+    const db = readDb();
+    const now = new Date();
+    const samples = [
+      {
+        name: 'Aarav Patel',
+        email: 'aarav.patel@campus.edu',
+        student_id: 'STU-2026-001',
+        date_of_birth: '2004-05-14',
+        phone: '+1 (555) 234-8910',
+        address: '412 University Way, Apt 3B, Boston, MA 02115',
+        course: 'Computer Science',
+        year_of_study: 3,
+        enrollments: [
+          { id: 'c1', code: 'CS-301', title: 'Algorithms & Complexity', credits: 4, grade: 'A', attendance: 96 },
+          { id: 'c2', code: 'CS-315', title: 'Database Systems', credits: 3, grade: 'A-', attendance: 92 },
+          { id: 'c3', code: 'MATH-240', title: 'Linear Algebra', credits: 3, grade: 'B+', attendance: 89 }
+        ]
+      },
+      {
+        name: 'Maya Lin',
+        email: 'maya.lin@campus.edu',
+        student_id: 'STU-2026-002',
+        date_of_birth: '2003-11-22',
+        phone: '+1 (555) 391-4420',
+        address: '89 Commonwealth Ave, Brookline, MA 02446',
+        course: 'Data Science & AI',
+        year_of_study: 4,
+        enrollments: [
+          { id: 'c4', code: 'DS-410', title: 'Machine Learning Systems', credits: 4, grade: 'A', attendance: 98 },
+          { id: 'c5', code: 'STAT-350', title: 'Bayesian Inference', credits: 3, grade: 'A', attendance: 95 },
+          { id: 'c6', code: 'CS-420', title: 'Distributed Computing', credits: 3, grade: 'A-', attendance: 91 }
+        ]
+      },
+      {
+        name: 'Liam O’Connor',
+        email: 'liam.oconnor@campus.edu',
+        student_id: 'STU-2026-003',
+        date_of_birth: '2005-02-08',
+        phone: '+1 (555) 608-1174',
+        address: '15 Newbury St, Suite 4, Boston, MA 02116',
+        course: 'Business Administration',
+        year_of_study: 2,
+        enrollments: [
+          { id: 'c7', code: 'BUS-210', title: 'Corporate Finance', credits: 3, grade: 'B+', attendance: 88 },
+          { id: 'c8', code: 'ECON-202', title: 'Macroeconomics', credits: 3, grade: 'B', attendance: 84 }
+        ]
+      },
+      {
+        name: 'Sofia Rodriguez',
+        email: 'sofia.rodriguez@campus.edu',
+        student_id: 'STU-2026-004',
+        date_of_birth: '2004-08-30',
+        phone: '+1 (555) 742-9053',
+        address: '220 Beacon St, Somerville, MA 02143',
+        course: 'Graphic Design',
+        year_of_study: 3,
+        enrollments: [
+          { id: 'c9', code: 'DES-304', title: 'Typography & Systems', credits: 4, grade: 'A', attendance: 97 },
+          { id: 'c10', code: 'DES-322', title: 'Motion & Interaction', credits: 3, grade: 'B+', attendance: 90 }
+        ]
+      },
+      {
+        name: 'Noah Kim',
+        email: 'noah.kim@campus.edu',
+        student_id: 'STU-2026-005',
+        date_of_birth: '2005-07-11',
+        phone: '+1 (555) 812-3049',
+        address: '74 Mount Auburn St, Cambridge, MA 02138',
+        course: 'Computer Science',
+        year_of_study: 2,
+        enrollments: [
+          { id: 'c11', code: 'CS-204', title: 'Systems Programming', credits: 4, grade: 'B', attendance: 79 },
+          { id: 'c12', code: 'CS-212', title: 'Discrete Structures', credits: 3, grade: 'C+', attendance: 74 }
+        ]
+      },
+      {
+        name: 'Elena Vance',
+        email: 'elena.vance@campus.edu',
+        student_id: null,
+        date_of_birth: null,
+        phone: null,
+        address: null,
+        course: 'Biomedical Engineering',
+        year_of_study: 1,
+        enrollments: [
+          { id: 'c13', code: 'BME-101', title: 'Intro to Bioengineering', credits: 3, grade: 'A-', attendance: 93 }
+        ]
+      }
+    ];
+
+    const demoPwHash = await hashPassword('CampusDemo2026!');
+    let added = 0;
+    samples.forEach((s, idx) => {
+      const existsEmail = db.users.some((u) => u.email === s.email);
+      const existsSid = s.student_id && db.users.some((u) => u.student_id === s.student_id);
+      if (!existsEmail && !existsSid) {
+        const ts = new Date(now.getTime() - (samples.length - idx) * 86400000).toISOString();
+        db.users.push({
+          id: db.nextId++,
+          name: s.name,
+          email: s.email,
+          password_hash: demoPwHash,
+          role: 'student',
+          student_id: s.student_id,
+          date_of_birth: s.date_of_birth,
+          phone: s.phone,
+          address: s.address,
+          course: s.course,
+          year_of_study: s.year_of_study,
+          enrollments: s.enrollments,
+          created_at: ts,
+          updated_at: ts
+        });
+        added++;
+      }
+    });
+    if (added > 0) writeDb(db);
+    return added;
+  }
+
+  function syncStudentToApi(method, payload, studentIdCode) {
+    try {
+      if (method === 'POST' && payload.student_id && payload.phone && payload.course && payload.date_of_birth) {
+        fetch('/api/students', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fullName: payload.name,
+            studentId: payload.student_id,
+            email: payload.email,
+            phone: payload.phone,
+            course: payload.course,
+            dob: payload.date_of_birth
+          })
+        }).catch(() => {});
+      }
+    } catch {
+      // background best-effort sync
+    }
   }
 
   function hasAdminAccount() {
@@ -592,6 +804,246 @@
     return filename;
   }
 
+  function csvCell(val) {
+    const str = String(val === null || val === undefined ? '' : val);
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  function downloadStudentsCsv(studentsList) {
+    const headers = [
+      'Student ID',
+      'Full Name',
+      'Email',
+      'Course',
+      'Year of Study',
+      'GPA',
+      'Avg Attendance %',
+      'Status',
+      'DOB',
+      'Phone',
+      'Address',
+      'Registered At'
+    ];
+    const rows = studentsList.map((s) => {
+      const m = computeStudentMetrics(s);
+      return [
+        s.student_id || 'Pending',
+        s.name,
+        s.email,
+        s.course || '',
+        s.year_of_study || '',
+        m.gpa !== null ? m.gpa.toFixed(2) : '',
+        m.avgAttendance !== null ? `${m.avgAttendance}%` : '',
+        s.profile_completed ? 'Complete' : 'Pending',
+        s.date_of_birth || '',
+        s.phone || '',
+        s.address || '',
+        s.created_at
+      ]
+        .map(csvCell)
+        .join(',');
+    });
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const filename = `students-export-${new Date().toISOString().slice(0, 10)}.csv`;
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+    return filename;
+  }
+
+  // ==========================================================================
+  // Digital Student ID Card (Verification Matrix & PNG Pass Download)
+  // ==========================================================================
+
+  function getInitials(name) {
+    const parts = cleanText(name || 'ST').split(' ').filter(Boolean);
+    if (parts.length === 0) return 'ST';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  function buildQrMatrixBits(seedStr) {
+    const size = 11;
+    const grid = Array.from({ length: size }, () => Array(size).fill(false));
+    const drawFinder = (ox, oy) => {
+      for (let y = 0; y < 3; y++) {
+        for (let x = 0; x < 3; x++) {
+          grid[oy + y][ox + x] = x === 0 || x === 2 || y === 0 || y === 2 || (x === 1 && y === 1);
+        }
+      }
+    };
+    drawFinder(0, 0);
+    drawFinder(size - 3, 0);
+    drawFinder(0, size - 3);
+    let h = 2166136261;
+    for (let i = 0; i < seedStr.length; i++) {
+      h ^= seedStr.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const inFinder = (x < 4 && y < 4) || (x >= size - 4 && y < 4) || (x < 4 && y >= size - 4);
+        if (inFinder) continue;
+        h ^= (x * 31 + y * 17) & 0xff;
+        h = Math.imul(h, 16777619);
+        grid[y][x] = ((h >>> 24) & 1) === 1;
+      }
+    }
+    return grid;
+  }
+
+  function renderVerificationMatrixSvg(student) {
+    const grid = buildQrMatrixBits(`${student.student_id || 'PENDING'}:${student.email}`);
+    const cell = 4;
+    const dim = grid.length * cell;
+    const rects = [];
+    grid.forEach((row, y) => {
+      row.forEach((on, x) => {
+        if (on) rects.push(`<rect x="${x * cell}" y="${y * cell}" width="${cell}" height="${cell}" fill="#0f172a"/>`);
+      });
+    });
+    return `<svg width="${dim}" height="${dim}" viewBox="0 0 ${dim} ${dim}" aria-hidden="true">${rects.join('')}</svg>`;
+  }
+
+  function renderDigitalIdCard(student) {
+    const metrics = computeStudentMetrics(student);
+    const code = student.student_id || `TMP-${String(student.id).padStart(4, '0')}`;
+    return `
+      <div>
+        <div class="id-card-frame">
+          <div class="id-card-top">
+            <div class="id-card-uni">
+              <span class="id-crest">CL</span>
+              <div>
+                <div style="font-weight:700;font-size:0.88rem;line-height:1.15">CampusLedger University</div>
+                <div style="font-size:0.72rem;color:#94a3b8">Official Digital Student Pass</div>
+              </div>
+            </div>
+            <span class="font-mono" style="font-size:0.75rem;color:#93c5fd">${student.profile_completed ? 'VERIFIED' : 'PROVISIONAL'}</span>
+          </div>
+          <div class="id-card-body">
+            <div class="id-avatar">${esc(getInitials(student.name))}</div>
+            <div style="min-width:0">
+              <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:1.1rem;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(student.name)}</div>
+              <div style="font-size:0.8rem;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(student.email)}</div>
+              <div class="font-mono" style="font-size:0.8rem;color:#93c5fd;margin-top:4px">${esc(code)}</div>
+            </div>
+          </div>
+          <div class="id-meta-grid">
+            <div><span class="id-meta-label">Program</span><span class="id-meta-val">${esc(student.course || 'Undeclared')}</span></div>
+            <div><span class="id-meta-label">Cohort</span><span class="id-meta-val tabular-nums">${student.year_of_study ? `Year ${student.year_of_study}` : 'Pending'}</span></div>
+            <div><span class="id-meta-label">CGPA</span><span class="id-meta-val font-mono">${metrics.gpa !== null ? metrics.gpa.toFixed(2) : 'N/A'}</span></div>
+            <div><span class="id-meta-label">Standing</span><span class="id-meta-val">${esc(metrics.standing)}</span></div>
+          </div>
+          <div class="id-card-footer">
+            <div style="font-size:0.74rem;color:#94a3b8;line-height:1.4">
+              <div>Issued ${esc(formatDisplayDate(student.created_at))}</div>
+              <div class="font-mono" style="color:#cbd5e1">REG-${String(student.id).padStart(5, '0')}</div>
+            </div>
+            <div class="id-qr-box" title="Verification Matrix">${renderVerificationMatrixSvg(student)}</div>
+          </div>
+        </div>
+        <div class="id-card-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="download-id-card" data-id="${student.id}">Download ID Card (PNG)</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function downloadIdCardPng(student) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 760;
+    canvas.height = 460;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const grad = ctx.createLinearGradient(0, 0, 760, 460);
+    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(0.55, '#1e293b');
+    grad.addColorStop(1, '#172554');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 760, 460);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(0, 84, 760, 1);
+    ctx.fillRect(0, 344, 760, 1);
+
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(36, 22, 42, 42);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText('CL', 45, 49);
+
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText('CampusLedger University', 92, 43);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '14px sans-serif';
+    ctx.fillText('Official Digital Student Identification Pass', 92, 63);
+
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(36, 114, 92, 92);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(getInitials(student.name), 58, 172);
+
+    const code = student.student_id || `TMP-${String(student.id).padStart(4, '0')}`;
+    const metrics = computeStudentMetrics(student);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.fillText(student.name, 148, 146);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '16px sans-serif';
+    ctx.fillText(student.email, 148, 174);
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(code, 148, 202);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '12px sans-serif';
+    ctx.fillText('PROGRAM', 36, 250);
+    ctx.fillText('COHORT', 330, 250);
+    ctx.fillText('CGPA / STANDING', 510, 250);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText(student.course || 'Undeclared', 36, 276);
+    ctx.fillText(student.year_of_study ? `Year ${student.year_of_study}` : 'Pending', 330, 276);
+    ctx.fillText(`${metrics.gpa !== null ? metrics.gpa.toFixed(2) : 'N/A'} · ${metrics.standing}`, 510, 276);
+
+    const grid = buildQrMatrixBits(`${student.student_id || 'PENDING'}:${student.email}`);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(632, 358, 84, 84);
+    ctx.fillStyle = '#0f172a';
+    const cell = 6;
+    grid.forEach((row, y) => {
+      row.forEach((on, x) => {
+        if (on) ctx.fillRect(641 + x * cell, 367 + y * cell, cell, cell);
+      });
+    });
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '14px sans-serif';
+    ctx.fillText(`Issued: ${formatDisplayDate(student.created_at)}   ·   Registry ID: REG-${String(student.id).padStart(5, '0')}`, 36, 405);
+
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `campusledger-id-${code.toLowerCase()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   // ==========================================================================
   // Routing & Navigation Helpers
   // ==========================================================================
@@ -681,36 +1133,45 @@
   // ==========================================================================
 
   function renderLandingView(user) {
+    const studentCount = getStudentsList().length;
     const headerActions = user
-      ? `<a href="#${user.role === 'admin' ? '/admin/dashboard' : '/student/dashboard'}" class="btn btn-primary btn-sm">Go to ${user.role === 'admin' ? 'Admin Console' : 'Student Dashboard'} &rarr;</a>`
-      : `<a href="#/student/login" class="btn btn-secondary btn-sm">Student Sign In</a><a href="#/admin/login" class="btn btn-dark btn-sm">Admin Sign In</a>`;
+      ? `${renderThemeToggleBtn()}<a href="#${user.role === 'admin' ? '/admin/dashboard' : '/student/dashboard'}" class="btn btn-primary btn-sm">Go to ${user.role === 'admin' ? 'Admin Console' : 'Student Dashboard'} &rarr;</a>`
+      : `${renderThemeToggleBtn()}<a href="#/student/login" class="btn btn-secondary btn-sm">Student Sign In</a><a href="#/admin/login" class="btn btn-dark btn-sm">Admin Sign In</a>`;
 
     return `
       <div class="landing-shell">
         <header class="landing-header">
           <div class="container landing-header-inner">
             <a href="#/" class="brand-mark"><span class="brand-icon">CL</span><span>CampusLedger</span></a>
-            <div style="display:flex;gap:10px;flex-wrap:wrap">${headerActions}</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${headerActions}</div>
           </div>
         </header>
         <main class="landing-main">
           <div class="container">
             <section class="hero-section">
-              <span class="hero-pill">Academic Records &amp; Student Portal</span>
+              <div class="meta-line" style="justify-content:center;margin-bottom:14px">
+                <span>Academic Records</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>Digital Student IDs</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>GPA &amp; Cohort Analytics</span>
+              </div>
               <h1 class="hero-title">Student Management System</h1>
-              <p class="hero-subtitle">A responsive portal for students to register and manage their profiles, and for administrators to search, manage, and export live student PDF reports.</p>
+              <p class="hero-subtitle">A responsive portal for students to manage their profiles, digital campus ID pass, and GPA planner, and for administrators to search, analyze, and export live student PDF &amp; CSV reports.</p>
+              ${studentCount === 0 ? `<div style="margin-top:20px;display:flex;justify-content:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-secondary btn-sm" data-action="seed-sample-cohort">Load 6 Sample Students to Explore</button></div>` : ''}
             </section>
+            ${renderBanner(state.banner)}
             <section class="portal-grid">
               <article class="card portal-card portal-card-student">
                 <div class="portal-icon-wrap portal-icon-student"><strong>ST</strong></div>
                 <div>
                   <h2 style="font-size:1.35rem;margin-bottom:6px">Student Portal</h2>
-                  <p style="color:var(--text-secondary);font-size:0.94rem">Create your student account, sign in securely, and keep your academic and contact profile up to date.</p>
+                  <p style="color:var(--text-secondary);font-size:0.94rem">Create your student account, generate your downloadable Digital ID Pass, and simulate your semester GPA.</p>
                 </div>
                 <ul class="feature-list">
-                  <li>&#10003; Quick account registration with email &amp; password</li>
-                  <li>&#10003; Add or edit Student ID, DOB, phone, address, course &amp; year</li>
-                  <li>&#10003; View your saved profile details anytime</li>
+                  <li>&#10003; Quick account registration &amp; saved profile details</li>
+                  <li>&#10003; Official Digital Campus ID Pass with PNG download</li>
+                  <li>&#10003; Course enrollment, attendance &amp; What-If GPA Simulator</li>
                 </ul>
                 <div class="portal-actions">
                   <a href="#/student/register" class="btn btn-primary">Create Student Account</a>
@@ -721,12 +1182,12 @@
                 <div class="portal-icon-wrap portal-icon-admin"><strong>AD</strong></div>
                 <div>
                   <h2 style="font-size:1.35rem;margin-bottom:6px">Administrator Console</h2>
-                  <p style="color:var(--text-secondary);font-size:0.94rem">Protected administration workspace for managing student records, summary analytics, and PDF reporting.</p>
+                  <p style="color:var(--text-secondary);font-size:0.94rem">Protected administration workspace for bulk student operations, cohort analytics, and instant reporting.</p>
                 </div>
                 <ul class="feature-list">
-                  <li>&#10003; Summary metrics and course/year enrollment breakdowns</li>
-                  <li>&#10003; Search by name, email, or student ID with filters &amp; pagination</li>
-                  <li>&#10003; Export the latest student records directly to PDF</li>
+                  <li>&#10003; Visual cohort analytics, completion ring &amp; GPA insights</li>
+                  <li>&#10003; Command Palette (Ctrl/Cmd+K), multi-select &amp; bulk actions</li>
+                  <li>&#10003; Export live student records to formatted PDF or CSV</li>
                 </ul>
                 <div class="portal-actions">
                   <a href="#/admin/login" class="btn btn-dark">${hasAdminAccount() ? 'Admin Sign In' : 'Setup Admin Account'} &rarr;</a>
@@ -779,6 +1240,7 @@
             ${renderFormField({ name: 'email', label: 'Email Address', type: 'email', value: values.email, error: errors.email, required: true, placeholder: 'you@university.edu' })}
             ${renderFormField({ name: 'password', label: 'Password', type: 'password', value: values.password, error: errors.password, required: true, placeholder: 'Enter your password' })}
             <button type="submit" class="btn btn-primary btn-full">Sign In to Student Portal</button>
+            <button type="button" class="btn btn-secondary btn-full" data-action="demo-student-login">Explore as Sample Student (Aarav Patel)</button>
           </form>
           <div class="auth-footer">
             <span>New student? <a href="#/student/register" class="text-link">Register an account</a></span>
@@ -850,9 +1312,11 @@
             <a href="#/student/dashboard" class="brand-mark"><span class="brand-icon">CL</span><span>CampusLedger Student</span></a>
             <nav class="student-nav-links" aria-label="Student navigation">
               <a href="#/student/dashboard" class="nav-pill ${activeRoute === '/student/dashboard' ? 'active' : ''}">My Overview</a>
+              <a href="#/student/academics" class="nav-pill ${activeRoute === '/student/academics' ? 'active' : ''}">Academics &amp; GPA</a>
               <a href="#/student/profile" class="nav-pill ${activeRoute === '/student/profile' ? 'active' : ''}">Profile Details</a>
             </nav>
             <div class="student-nav-right">
+              ${renderThemeToggleBtn()}
               <span class="user-chip">${esc(user.name)}</span>
               <button type="button" class="btn btn-secondary btn-sm" data-action="logout">Sign Out</button>
             </div>
@@ -860,9 +1324,10 @@
           </div>
           <div class="student-mobile-drawer ${state.mobileMenuOpen ? 'open' : ''}">
             <a href="#/student/dashboard" class="nav-pill ${activeRoute === '/student/dashboard' ? 'active' : ''}">My Overview</a>
+            <a href="#/student/academics" class="nav-pill ${activeRoute === '/student/academics' ? 'active' : ''}">Academics &amp; GPA</a>
             <a href="#/student/profile" class="nav-pill ${activeRoute === '/student/profile' ? 'active' : ''}">Profile Details</a>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px">
-              <span class="table-sub-text">${esc(user.email)}</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;gap:8px;flex-wrap:wrap">
+              ${renderThemeToggleBtn()}
               <button type="button" class="btn btn-secondary btn-sm" data-action="logout">Sign Out</button>
             </div>
           </div>
@@ -876,11 +1341,13 @@
     const keys = ['student_id', 'date_of_birth', 'phone', 'address', 'course', 'year_of_study'];
     const filled = keys.filter((k) => user[k] !== null && user[k] !== '').length;
     const pct = Math.round((filled / keys.length) * 100);
+    const metrics = computeStudentMetrics(user);
 
     const inner = `
       <div class="page-header">
-        <div><h1>Student Overview</h1><p>Review your saved academic record and contact details.</p></div>
+        <div><h1>Student Overview</h1><p>Review your saved academic record, digital student ID pass, and standing.</p></div>
         <div class="page-actions">
+          <a href="#/student/academics" class="btn btn-secondary">GPA &amp; Courses</a>
           <a href="#/student/profile" class="btn btn-primary">${user.profile_completed ? 'Update Profile' : 'Complete Profile'}</a>
         </div>
       </div>
@@ -888,28 +1355,167 @@
       ${!user.profile_completed ? `<div class="alert alert-warning" style="margin-bottom:20px"><div class="alert-content"><span>Your student profile is ${pct}% complete (${filled} of ${keys.length} fields filled). Add your remaining details on the Profile page.</span></div></div>` : ''}
       <div class="card card-padded" style="margin-bottom:20px">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">
-          <div><h2 style="font-size:1.3rem">${esc(user.name)}</h2><p style="color:var(--text-secondary);font-size:0.92rem;margin-top:3px">${esc(user.email)}</p></div>
+          <div>
+            <h2 style="font-size:1.3rem">${esc(user.name)}</h2>
+            <div class="meta-line" style="margin-top:4px">
+              <span>${esc(user.email)}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span class="tabular-nums">${metrics.gpa !== null ? `CGPA ${metrics.gpa.toFixed(2)}` : 'No grades logged'}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>${esc(metrics.standing)}</span>
+            </div>
+          </div>
           <span class="badge ${user.profile_completed ? 'badge-success' : 'badge-warning'}">${user.profile_completed ? 'Profile Complete' : `${pct}% Complete`}</span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
       </div>
-      <div class="card card-padded">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:12px;flex-wrap:wrap">
-          <h2 style="font-size:1.12rem">Saved Student Details</h2>
-          <span class="table-sub-text">Last updated: ${esc(formatDisplayDate(user.updated_at))}</span>
+      <div class="student-overview-grid">
+        <div class="card card-padded">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:12px;flex-wrap:wrap">
+            <h2 style="font-size:1.12rem">Saved Student Details</h2>
+            <span class="table-sub-text">Last updated: ${esc(formatDisplayDate(user.updated_at))}</span>
+          </div>
+          <div class="detail-grid">
+            <div class="detail-item"><span class="detail-label">Student ID</span><span class="detail-value font-mono ${!user.student_id ? 'detail-empty' : ''}">${esc(user.student_id || 'Not added yet')}</span></div>
+            <div class="detail-item"><span class="detail-label">Email Address</span><span class="detail-value">${esc(user.email)}</span></div>
+            <div class="detail-item"><span class="detail-label">Course / Program</span><span class="detail-value ${!user.course ? 'detail-empty' : ''}">${esc(user.course || 'Not added yet')}</span></div>
+            <div class="detail-item"><span class="detail-label">Year of Study</span><span class="detail-value tabular-nums ${!user.year_of_study ? 'detail-empty' : ''}">${user.year_of_study ? `Year ${esc(user.year_of_study)}` : 'Not added yet'}</span></div>
+            <div class="detail-item"><span class="detail-label">Date of Birth</span><span class="detail-value tabular-nums ${!user.date_of_birth ? 'detail-empty' : ''}">${esc(user.date_of_birth || 'Not added yet')}</span></div>
+            <div class="detail-item"><span class="detail-label">Phone Number</span><span class="detail-value tabular-nums ${!user.phone ? 'detail-empty' : ''}">${esc(user.phone || 'Not added yet')}</span></div>
+            <div class="detail-item detail-item-full"><span class="detail-label">Residential Address</span><span class="detail-value ${!user.address ? 'detail-empty' : ''}">${esc(user.address || 'Not added yet')}</span></div>
+          </div>
         </div>
-        <div class="detail-grid">
-          <div class="detail-item"><span class="detail-label">Student ID</span><span class="detail-value tabular-nums ${!user.student_id ? 'detail-empty' : ''}">${esc(user.student_id || 'Not added yet')}</span></div>
-          <div class="detail-item"><span class="detail-label">Email Address</span><span class="detail-value">${esc(user.email)}</span></div>
-          <div class="detail-item"><span class="detail-label">Course / Program</span><span class="detail-value ${!user.course ? 'detail-empty' : ''}">${esc(user.course || 'Not added yet')}</span></div>
-          <div class="detail-item"><span class="detail-label">Year of Study</span><span class="detail-value tabular-nums ${!user.year_of_study ? 'detail-empty' : ''}">${user.year_of_study ? `Year ${esc(user.year_of_study)}` : 'Not added yet'}</span></div>
-          <div class="detail-item"><span class="detail-label">Date of Birth</span><span class="detail-value tabular-nums ${!user.date_of_birth ? 'detail-empty' : ''}">${esc(user.date_of_birth || 'Not added yet')}</span></div>
-          <div class="detail-item"><span class="detail-label">Phone Number</span><span class="detail-value tabular-nums ${!user.phone ? 'detail-empty' : ''}">${esc(user.phone || 'Not added yet')}</span></div>
-          <div class="detail-item detail-item-full"><span class="detail-label">Residential Address</span><span class="detail-value ${!user.address ? 'detail-empty' : ''}">${esc(user.address || 'Not added yet')}</span></div>
+        <div>
+          <h2 style="font-size:1rem;margin-bottom:10px;color:var(--text-secondary)">Digital Student ID Pass</h2>
+          ${renderDigitalIdCard(user)}
         </div>
       </div>
     `;
     return renderStudentShell(user, '/student/dashboard', inner);
+  }
+
+  function renderStudentAcademicsView(user) {
+    const courses = Array.isArray(user.enrollments) ? user.enrollments : [];
+    const metrics = computeStudentMetrics(user);
+    const currentPoints = (metrics.gpa || 0) * metrics.totalCredits;
+    const projectedGpa =
+      metrics.totalCredits + state.simCredits > 0
+        ? (currentPoints + state.simGpa * state.simCredits) / (metrics.totalCredits + state.simCredits)
+        : state.simGpa;
+
+    const gradeOpts = Object.keys(GRADE_POINTS)
+      .map((g) => `<option value="${g}">${g} (${GRADE_POINTS[g].toFixed(1)})</option>`)
+      .join('');
+
+    const inner = `
+      <div class="page-header">
+        <div><h1>Academics &amp; GPA Planner</h1><p>Track enrolled courses, attendance health, and simulate your future cumulative GPA.</p></div>
+        <div class="page-actions">
+          <a href="#/student/dashboard" class="btn btn-secondary">&larr; Overview</a>
+        </div>
+      </div>
+      ${renderBanner(state.banner)}
+      <section class="gpa-summary-grid">
+        <article class="card stat-card">
+          <div><div class="stat-label">Cumulative GPA</div><div class="stat-value font-mono">${metrics.gpa !== null ? metrics.gpa.toFixed(2) : '0.00'}</div><div class="stat-sub">${esc(metrics.standing)}</div></div>
+          <span class="stat-icon" style="background:var(--brand-primary-soft);color:var(--brand-primary)">GPA</span>
+        </article>
+        <article class="card stat-card">
+          <div><div class="stat-label">Enrolled Credits</div><div class="stat-value font-mono">${metrics.totalCredits}</div><div class="stat-sub">${metrics.courseCount} active course${metrics.courseCount === 1 ? '' : 's'}</div></div>
+          <span class="stat-icon" style="background:var(--brand-indigo-soft);color:var(--brand-indigo)">CR</span>
+        </article>
+        <article class="card stat-card">
+          <div><div class="stat-label">Avg Attendance</div><div class="stat-value font-mono">${metrics.avgAttendance !== null ? `${metrics.avgAttendance}%` : '—'}</div><div class="stat-sub">${metrics.avgAttendance !== null && metrics.avgAttendance >= 85 ? 'Healthy attendance' : metrics.avgAttendance !== null ? 'Needs attention' : 'Add a course'}</div></div>
+          <span class="stat-icon" style="background:var(--success-soft);color:var(--success)">ATT</span>
+        </article>
+      </section>
+
+      <div class="card card-padded" style="margin-bottom:20px">
+        <h2 style="font-size:1.1rem;margin-bottom:14px">Add Course Module</h2>
+        <form id="student-course-form" novalidate>
+          <div class="form-grid">
+            ${renderFormField({ name: 'code', label: 'Course Code', required: true, placeholder: 'e.g. CS-340' })}
+            ${renderFormField({ name: 'title', label: 'Course Title', required: true, placeholder: 'e.g. Operating Systems' })}
+            ${renderFormField({ name: 'credits', label: 'Credits', type: 'number', value: '3', required: true, placeholder: '1 - 6' })}
+            ${renderFormField({ name: 'attendance', label: 'Attendance %', type: 'number', value: '92', required: true, placeholder: '0 - 100' })}
+            <div class="form-field">
+              <label class="form-label" for="course-grade">Grade<span class="form-required">*</span></label>
+              <select id="course-grade" name="grade" class="form-select">${gradeOpts}</select>
+            </div>
+            <div class="form-field" style="justify-content:flex-end">
+              <button type="submit" class="btn btn-primary">Add Course to Transcript</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:18px 20px;border-bottom:1px solid var(--border-color)">
+          <h2 style="font-size:1.1rem">Enrolled Courses</h2>
+          <span class="table-sub-text tabular-nums">${courses.length} record${courses.length === 1 ? '' : 's'}</span>
+        </div>
+        ${courses.length === 0 ? `
+          <div class="empty-state">
+            <h3>No courses added yet</h3>
+            <p>Add your current semester courses above to calculate your CGPA and unlock the What-If Grade Simulator.</p>
+          </div>
+        ` : `
+          <div class="course-table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Code</th><th>Course Title</th><th>Credits</th><th>Attendance</th><th>Grade</th><th style="text-align:right">Action</th></tr></thead>
+              <tbody>
+                ${courses.map((c) => {
+                  const attColor = c.attendance >= 85 ? 'var(--success)' : c.attendance >= 75 ? 'var(--warning)' : 'var(--danger)';
+                  const gOpts = Object.keys(GRADE_POINTS)
+                    .map((g) => `<option value="${g}" ${c.grade === g ? 'selected' : ''}>${g}</option>`)
+                    .join('');
+                  return `
+                    <tr>
+                      <td class="font-mono">${esc(c.code)}</td>
+                      <td><div class="table-primary-text">${esc(c.title)}</div></td>
+                      <td class="tabular-nums">${esc(c.credits)}</td>
+                      <td>
+                        <div class="attendance-pill-track"><div class="attendance-pill-fill" style="width:${c.attendance}%;background:${attColor}"></div></div>
+                        <span class="tabular-nums">${esc(c.attendance)}%</span>
+                      </td>
+                      <td>
+                        <select class="grade-select-inline" data-action="change-course-grade" data-course-id="${esc(c.id)}" aria-label="Grade for ${esc(c.code)}">${gOpts}</select>
+                      </td>
+                      <td style="text-align:right">
+                        <button type="button" class="btn btn-ghost btn-sm" style="color:var(--danger)" data-action="remove-course" data-course-id="${esc(c.id)}">Remove</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+
+      <section class="simulator-panel">
+        <div>
+          <h2 style="font-size:1.1rem">What-If Semester GPA Simulator</h2>
+          <p style="color:var(--text-secondary);font-size:0.9rem;margin-top:4px">Adjust upcoming semester credits and target term GPA to project your new cumulative standing.</p>
+          <div class="sim-controls">
+            <label style="font-size:0.86rem;font-weight:600">
+              Next Term Credits: <span id="sim-credits-label" class="font-mono">${state.simCredits}</span>
+              <input id="sim-credits-range" type="range" min="3" max="24" step="1" value="${state.simCredits}" style="display:block;margin-top:6px;width:160px" />
+            </label>
+            <label style="font-size:0.86rem;font-weight:600">
+              Expected Term GPA: <span id="sim-gpa-label" class="font-mono">${state.simGpa.toFixed(2)}</span>
+              <input id="sim-gpa-range" type="range" min="1.0" max="4.0" step="0.05" value="${state.simGpa}" style="display:block;margin-top:6px;width:160px" />
+            </label>
+          </div>
+        </div>
+        <div class="sim-result-box">
+          <div class="stat-label">Projected CGPA</div>
+          <div id="sim-projected-gpa" class="stat-value font-mono" style="color:var(--brand-primary)">${projectedGpa.toFixed(2)}</div>
+          <div id="sim-projected-delta" class="stat-sub font-mono">${metrics.gpa !== null ? `${projectedGpa >= metrics.gpa ? '+' : ''}${(projectedGpa - metrics.gpa).toFixed(2)} change` : 'Target baseline'}</div>
+        </div>
+      </section>
+    `;
+    return renderStudentShell(user, '/student/academics', inner);
   }
 
   function renderStudentProfileView(user, formValues, errors = {}) {
@@ -958,7 +1564,12 @@
           <nav class="admin-nav">
             <a href="#/admin/dashboard" class="admin-nav-link ${activeRoute === '/admin/dashboard' ? 'active' : ''}">Dashboard</a>
             <a href="#/admin/students" class="admin-nav-link ${activeRoute === '/admin/students' ? 'active' : ''}">Student Records</a>
+            <button type="button" class="admin-nav-link" data-action="open-cmd-palette">
+              <span>Quick Jump</span>
+              <span class="kbd-hint">Ctrl+K</span>
+            </button>
             <button type="button" class="admin-nav-link" data-action="open-admin-settings">Admin Credentials</button>
+            <button type="button" class="admin-nav-link" data-action="toggle-theme">${state.theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</button>
           </nav>
           <div class="admin-sidebar-footer">
             <div class="admin-user-meta"><strong>${esc(user.name)}</strong><span>${esc(user.email)}</span></div>
@@ -968,11 +1579,31 @@
         <div class="admin-content-wrap">
           <div class="admin-mobile-header">
             <strong>CampusLedger Admin</strong>
-            <button type="button" class="btn btn-ghost btn-sm" style="color:#fff" data-action="toggle-admin-sidebar">${state.adminSidebarOpen ? 'Close' : 'Menu'}</button>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button type="button" class="btn btn-ghost btn-sm" style="color:#fff" data-action="open-cmd-palette">Search</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="color:#fff" data-action="toggle-admin-sidebar">${state.adminSidebarOpen ? 'Close' : 'Menu'}</button>
+            </div>
           </div>
           <main class="admin-main">${innerHtml}</main>
         </div>
       </div>
+    `;
+  }
+
+  function renderCompletionDonutSvg(completed, pending, total) {
+    const r = 46;
+    const circ = 2 * Math.PI * r;
+    const compLen = total > 0 ? (completed / total) * circ : 0;
+    const pendLen = total > 0 ? (pending / total) * circ : 0;
+    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    return `
+      <svg width="124" height="124" viewBox="0 0 124 124" aria-label="Profile completion chart">
+        <circle cx="62" cy="62" r="${r}" fill="none" stroke="var(--bg-muted)" stroke-width="14"/>
+        ${total > 0 ? `<circle cx="62" cy="62" r="${r}" fill="none" stroke="var(--warning)" stroke-width="14" stroke-dasharray="${pendLen} ${circ}" stroke-dashoffset="${-compLen}" transform="rotate(-90 62 62)"/>` : ''}
+        ${total > 0 ? `<circle cx="62" cy="62" r="${r}" fill="none" stroke="var(--success)" stroke-width="14" stroke-dasharray="${compLen} ${circ}" transform="rotate(-90 62 62)"/>` : ''}
+        <text x="62" y="60" text-anchor="middle" fill="var(--text-primary)" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="20">${pct}%</text>
+        <text x="62" y="77" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-weight="600">COMPLETE</text>
+      </svg>
     `;
   }
 
@@ -983,12 +1614,20 @@
     const pending = total - completed;
     const coursesMap = new Map();
     const yearsMap = new Map();
+    let gpaSum = 0;
+    let gpaCount = 0;
 
     students.forEach((s) => {
       if (s.course) coursesMap.set(s.course, (coursesMap.get(s.course) || 0) + 1);
       if (s.year_of_study) yearsMap.set(s.year_of_study, (yearsMap.get(s.year_of_study) || 0) + 1);
+      const m = computeStudentMetrics(s);
+      if (m.gpa !== null) {
+        gpaSum += m.gpa;
+        gpaCount++;
+      }
     });
 
+    const avgGpa = gpaCount > 0 ? (gpaSum / gpaCount).toFixed(2) : '—';
     const byYear = [...yearsMap.entries()].sort((a, b) => a[0] - b[0]);
     const byCourse = [...coursesMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
     const maxYear = Math.max(1, ...byYear.map((x) => x[1]));
@@ -997,8 +1636,10 @@
 
     const inner = `
       <div class="page-header">
-        <div><h1>Admin Dashboard</h1><p>Real-time summary of student registrations, profile completion, and cohort distribution.</p></div>
+        <div><h1>Admin Dashboard</h1><p>Real-time summary of student registrations, academic standing, and cohort distribution.</p></div>
         <div class="page-actions">
+          ${total === 0 ? `<button type="button" class="btn btn-secondary" data-action="seed-sample-cohort">Load Sample Cohort</button>` : ''}
+          <button type="button" class="btn btn-secondary" data-action="export-csv">Export CSV</button>
           <button type="button" class="btn btn-secondary" data-action="export-pdf">Download Latest PDF</button>
           <a href="#/admin/students" class="btn btn-primary">Manage Students &rarr;</a>
         </div>
@@ -1007,13 +1648,21 @@
       <section class="stats-grid">
         <article class="card stat-card"><div><div class="stat-label">Total Students</div><div class="stat-value tabular-nums">${total}</div><div class="stat-sub">Registered accounts</div></div><span class="stat-icon" style="background:var(--brand-primary-soft);color:var(--brand-primary)">ST</span></article>
         <article class="card stat-card"><div><div class="stat-label">Completed Profiles</div><div class="stat-value tabular-nums">${completed}</div><div class="stat-sub">${total ? `${Math.round((completed / total) * 100)}% of roster` : 'No students yet'}</div></div><span class="stat-icon" style="background:var(--success-soft);color:var(--success)">OK</span></article>
-        <article class="card stat-card"><div><div class="stat-label">Pending Profiles</div><div class="stat-value tabular-nums">${pending}</div><div class="stat-sub">Awaiting full details</div></div><span class="stat-icon" style="background:var(--warning-soft);color:var(--warning)">!</span></article>
-        <article class="card stat-card"><div><div class="stat-label">Active Courses</div><div class="stat-value tabular-nums">${coursesMap.size}</div><div class="stat-sub">Distinct programs</div></div><span class="stat-icon" style="background:var(--brand-indigo-soft);color:var(--brand-indigo)">CR</span></article>
+        <article class="card stat-card"><div><div class="stat-label">Cohort Avg GPA</div><div class="stat-value font-mono">${avgGpa}</div><div class="stat-sub">${gpaCount} graded student${gpaCount === 1 ? '' : 's'}</div></div><span class="stat-icon" style="background:var(--brand-indigo-soft);color:var(--brand-indigo)">GPA</span></article>
+        <article class="card stat-card"><div><div class="stat-label">Active Courses</div><div class="stat-value tabular-nums">${coursesMap.size}</div><div class="stat-sub">Distinct programs</div></div><span class="stat-icon" style="background:var(--warning-soft);color:var(--warning)">CR</span></article>
       </section>
       <section class="two-col-grid">
         <div class="card card-padded">
-          <h2 style="font-size:1.08rem">Students by Year of Study</h2>
-          ${byYear.length === 0 ? '<p style="color:var(--text-muted);margin-top:16px;font-size:0.9rem">No year-of-study data recorded yet.</p>' : `<div class="bar-list">${byYear.map(([yr, cnt]) => `<div><div class="bar-item-head"><span>Year ${yr}</span><strong class="tabular-nums">${cnt}</strong></div><div class="bar-track"><div class="bar-fill" style="width:${(cnt / maxYear) * 100}%"></div></div></div>`).join('')}</div>`}
+          <h2 style="font-size:1.08rem">Profile Readiness &amp; Cohort Breakdown</h2>
+          <div class="donut-layout">
+            ${renderCompletionDonutSvg(completed, pending, total)}
+            <div class="donut-legend">
+              <div class="donut-legend-row"><span><span class="donut-swatch" style="background:var(--success)"></span>Completed Profiles</span><strong class="tabular-nums">${completed}</strong></div>
+              <div class="donut-legend-row"><span><span class="donut-swatch" style="background:var(--warning)"></span>Pending Profiles</span><strong class="tabular-nums">${pending}</strong></div>
+              <div class="donut-legend-row" style="border-bottom:none"><span><span class="donut-swatch" style="background:var(--brand-primary)"></span>Total Enrolled</span><strong class="tabular-nums">${total}</strong></div>
+            </div>
+          </div>
+          ${byYear.length > 0 ? `<div class="bar-list" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border-color)">${byYear.map(([yr, cnt]) => `<div><div class="bar-item-head"><span>Year ${yr}</span><strong class="tabular-nums">${cnt}</strong></div><div class="bar-track"><div class="bar-fill" style="width:${(cnt / maxYear) * 100}%"></div></div></div>`).join('')}</div>` : ''}
         </div>
         <div class="card card-padded">
           <h2 style="font-size:1.08rem">Enrollment by Course</h2>
@@ -1025,10 +1674,13 @@
           <h2 style="font-size:1.08rem">Recently Registered Students</h2>
           <a href="#/admin/students" class="text-link" style="font-size:0.88rem">View All Students</a>
         </div>
-        ${recent.length === 0 ? '<div class="empty-state"><h3>No students registered yet</h3><p>Add a student from Student Records or let students self-register.</p><a href="#/admin/students" class="btn btn-primary btn-sm">Go to Student Records</a></div>' : `
+        ${recent.length === 0 ? '<div class="empty-state"><h3>No students registered yet</h3><p>Add a student from Student Records, load sample cohort data, or let students self-register.</p><div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center"><button type="button" class="btn btn-secondary btn-sm" data-action="seed-sample-cohort">Load Sample Cohort</button><a href="#/admin/students" class="btn btn-primary btn-sm">Go to Student Records</a></div></div>' : `
           <div class="table-wrapper"><table class="data-table">
-            <thead><tr><th>Student</th><th>Student ID</th><th>Course</th><th>Status</th><th>Registered</th></tr></thead>
-            <tbody>${recent.map((s) => `<tr><td><div class="table-primary-text">${esc(s.name)}</div><div class="table-sub-text">${esc(s.email)}</div></td><td class="tabular-nums">${s.student_id ? esc(s.student_id) : '<span class="table-sub-text">Pending</span>'}</td><td>${s.course ? `${esc(s.course)}${s.year_of_study ? `<div class="table-sub-text">Year ${s.year_of_study}</div>` : ''}` : '<span class="table-sub-text">Not specified</span>'}</td><td><span class="badge ${s.profile_completed ? 'badge-success' : 'badge-warning'}">${s.profile_completed ? 'Complete' : 'Pending'}</span></td><td class="tabular-nums">${esc(formatDisplayDate(s.created_at))}</td></tr>`).join('')}</tbody>
+            <thead><tr><th>Student</th><th>Student ID</th><th>Course</th><th>CGPA</th><th>Status</th><th>Registered</th></tr></thead>
+            <tbody>${recent.map((s) => {
+              const m = computeStudentMetrics(s);
+              return `<tr><td><div class="table-primary-text">${esc(s.name)}</div><div class="table-sub-text">${esc(s.email)}</div></td><td class="font-mono">${s.student_id ? esc(s.student_id) : '<span class="table-sub-text">Pending</span>'}</td><td>${s.course ? `${esc(s.course)}${s.year_of_study ? `<div class="table-sub-text">Year ${s.year_of_study}</div>` : ''}` : '<span class="table-sub-text">Not specified</span>'}</td><td class="font-mono">${m.gpa !== null ? m.gpa.toFixed(2) : '<span class="table-sub-text">—</span>'}</td><td><span class="badge ${s.profile_completed ? 'badge-success' : 'badge-warning'}">${s.profile_completed ? 'Complete' : 'Pending'}</span></td><td class="tabular-nums">${esc(formatDisplayDate(s.created_at))}</td></tr>`;
+            }).join('')}</tbody>
           </table></div>
         `}
       </section>
@@ -1044,7 +1696,8 @@
         const hit =
           (s.name || '').toLowerCase().includes(search) ||
           (s.email || '').toLowerCase().includes(search) ||
-          (s.student_id || '').toLowerCase().includes(search);
+          (s.student_id || '').toLowerCase().includes(search) ||
+          (s.course || '').toLowerCase().includes(search);
         if (!hit) return false;
       }
       if (state.courseFilter && s.course !== state.courseFilter) return false;
@@ -1066,6 +1719,8 @@
           return (a.student_id || 'zzz').localeCompare(b.student_id || 'zzz');
         case 'year_asc':
           return (a.year_of_study || 99) - (b.year_of_study || 99);
+        case 'gpa_desc':
+          return (computeStudentMetrics(b).gpa ?? -1) - (computeStudentMetrics(a).gpa ?? -1);
         default:
           return new Date(b.created_at) - new Date(a.created_at);
       }
@@ -1076,7 +1731,7 @@
   }
 
   function renderStudentsDirectoryContent() {
-    const { list, courses } = getFilteredStudents();
+    const { list, courses, totalAll } = getFilteredStudents();
     const total = list.length;
     const totalPages = Math.max(1, Math.ceil(total / state.limit));
     if (state.page > totalPages) state.page = totalPages;
@@ -1099,8 +1754,11 @@
       return `
         <div class="empty-state">
           <h3>${hasFilters ? 'No matching student records' : 'No student records yet'}</h3>
-          <p>${hasFilters ? 'Try adjusting or clearing your search keywords and filters.' : 'Add your first student record or let students self-register via the Student Portal.'}</p>
-          ${hasFilters ? '<button type="button" class="btn btn-secondary btn-sm" data-action="reset-filters">Reset Filters</button>' : '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-student">+ Add Student</button>'}
+          <p>${hasFilters ? 'Try adjusting or clearing your search keywords and filters.' : 'Add your first student record, load the sample cohort, or let students self-register.'}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+            ${!hasFilters && totalAll === 0 ? '<button type="button" class="btn btn-secondary btn-sm" data-action="seed-sample-cohort">Load Sample Cohort</button>' : ''}
+            ${hasFilters ? '<button type="button" class="btn btn-secondary btn-sm" data-action="reset-filters">Reset Filters</button>' : '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-student">+ Add Student</button>'}
+          </div>
         </div>
       `;
     }
@@ -1109,20 +1767,43 @@
     const endItem = Math.min(total, startIdx + state.limit);
     const pageNums = [];
     for (let p = Math.max(1, state.page - 2); p <= Math.min(totalPages, state.page + 2); p++) pageNums.push(p);
+    const allPagedSelected = paged.length > 0 && paged.every((s) => state.selectedIds.has(s.id));
 
     return `
+      ${state.selectedIds.size > 0 ? `
+        <div class="bulk-bar" style="margin:14px 16px 0">
+          <span class="tabular-nums" style="font-weight:600;font-size:0.9rem">${state.selectedIds.size} student${state.selectedIds.size === 1 ? '' : 's'} selected</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="bulk-export-csv">Export Selected CSV</button>
+            <button type="button" class="btn btn-danger btn-sm" data-action="bulk-delete">Delete Selected</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="clear-selection">Clear</button>
+          </div>
+        </div>
+      ` : ''}
       <div class="table-wrapper desktop-table-wrap">
         <table class="data-table">
-          <thead><tr><th>Student ID</th><th>Student</th><th>Course &amp; Year</th><th>Phone</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
+          <thead>
+            <tr>
+              <th style="width:40px"><input type="checkbox" aria-label="Select all on page" data-action="toggle-select-all" ${allPagedSelected ? 'checked' : ''} /></th>
+              <th>Student ID</th>
+              <th>Student</th>
+              <th>Course &amp; Year</th>
+              <th>CGPA</th>
+              <th>Status</th>
+              <th style="text-align:right">Actions</th>
+            </tr>
+          </thead>
           <tbody>
             ${paged
-              .map(
-                (s) => `
+              .map((s) => {
+                const m = computeStudentMetrics(s);
+                return `
                 <tr>
-                  <td class="tabular-nums">${s.student_id ? esc(s.student_id) : '<span class="table-sub-text">Pending</span>'}</td>
+                  <td><input type="checkbox" aria-label="Select ${esc(s.name)}" data-action="toggle-select-student" data-id="${s.id}" ${state.selectedIds.has(s.id) ? 'checked' : ''} /></td>
+                  <td class="font-mono">${s.student_id ? esc(s.student_id) : '<span class="table-sub-text">Pending</span>'}</td>
                   <td><div class="table-primary-text">${esc(s.name)}</div><div class="table-sub-text">${esc(s.email)}</div></td>
                   <td>${s.course ? `${esc(s.course)}${s.year_of_study ? `<div class="table-sub-text">Year ${s.year_of_study}</div>` : ''}` : '<span class="table-sub-text">Not specified</span>'}</td>
-                  <td class="tabular-nums">${s.phone ? esc(s.phone) : '<span class="table-sub-text">-</span>'}</td>
+                  <td class="font-mono">${m.gpa !== null ? m.gpa.toFixed(2) : '<span class="table-sub-text">—</span>'}</td>
                   <td><span class="badge ${s.profile_completed ? 'badge-success' : 'badge-warning'}">${s.profile_completed ? 'Complete' : 'Pending'}</span></td>
                   <td style="text-align:right">
                     <div class="row-actions">
@@ -1131,8 +1812,8 @@
                       <button type="button" class="btn btn-ghost btn-sm" style="color:var(--danger)" data-action="delete-student" data-id="${s.id}">Delete</button>
                     </div>
                   </td>
-                </tr>`
-              )
+                </tr>`;
+              })
               .join('')}
           </tbody>
         </table>
@@ -1147,7 +1828,7 @@
                 <span class="badge ${s.profile_completed ? 'badge-success' : 'badge-warning'}">${s.profile_completed ? 'Complete' : 'Pending'}</span>
               </div>
               <div class="mobile-student-meta">
-                <div><span class="table-sub-text">ID: </span><span class="tabular-nums">${esc(s.student_id || 'Pending')}</span></div>
+                <div><span class="table-sub-text">ID: </span><span class="font-mono">${esc(s.student_id || 'Pending')}</span></div>
                 <div><span class="table-sub-text">Year: </span><span class="tabular-nums">${s.year_of_study ? `Year ${s.year_of_study}` : '-'}</span></div>
                 <div style="grid-column:1 / -1"><span class="table-sub-text">Course: </span><span>${esc(s.course || 'Not specified')}</span></div>
               </div>
@@ -1183,8 +1864,9 @@
     const hasFilters = Boolean(state.search || state.courseFilter || state.yearFilter || state.statusFilter);
     const inner = `
       <div class="page-header">
-        <div><h1>Student Records</h1><p>Search, filter, manage, and export the latest student data as PDF.</p></div>
+        <div><h1>Student Records</h1><p>Search, filter, multi-select, and export the latest student data as PDF or CSV.</p></div>
         <div class="page-actions">
+          <button type="button" class="btn btn-secondary" data-action="export-csv">Export CSV</button>
           <button type="button" class="btn btn-secondary" data-action="export-pdf">Download Latest PDF</button>
           <button type="button" class="btn btn-primary" data-action="open-add-student">+ Add Student</button>
         </div>
@@ -1193,7 +1875,7 @@
       <div class="card toolbar-card">
         <div class="search-box">
           <span class="search-icon">&#128269;</span>
-          <input id="student-search-input" type="search" class="form-input search-input" placeholder="Search by name, email, or student ID..." value="${esc(state.search)}" />
+          <input id="student-search-input" type="search" class="form-input search-input" placeholder="Search by name, email, course, or student ID..." value="${esc(state.search)}" />
           <button id="clear-search-btn" type="button" class="search-clear-btn" data-action="clear-search" aria-label="Clear search" style="display:${state.search ? 'inline-flex' : 'none'}">&times;</button>
         </div>
         <select id="filter-course" class="form-select filter-select" aria-label="Filter by course">
@@ -1216,6 +1898,7 @@
           <option value="name_desc" ${state.sortBy === 'name_desc' ? 'selected' : ''}>Name (Z-A)</option>
           <option value="id_asc" ${state.sortBy === 'id_asc' ? 'selected' : ''}>Student ID (Asc)</option>
           <option value="year_asc" ${state.sortBy === 'year_asc' ? 'selected' : ''}>Year (1-8)</option>
+          <option value="gpa_desc" ${state.sortBy === 'gpa_desc' ? 'selected' : ''}>Highest GPA</option>
         </select>
         <button id="reset-filters-btn" type="button" class="btn btn-ghost btn-sm" data-action="reset-filters" style="display:${hasFilters ? 'inline-flex' : 'none'}">Reset</button>
       </div>
@@ -1288,13 +1971,23 @@
   }
 
   function openStudentDetailModal(student) {
+    const metrics = computeStudentMetrics(student);
     const body = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-        <div><h3 style="font-size:1.2rem">${esc(student.name)}</h3><span class="table-sub-text">${esc(student.email)}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;gap:12px;flex-wrap:wrap">
+        <div>
+          <h3 style="font-size:1.2rem">${esc(student.name)}</h3>
+          <div class="meta-line">
+            <span>${esc(student.email)}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span class="font-mono">${metrics.gpa !== null ? `CGPA ${metrics.gpa.toFixed(2)}` : 'No GPA'}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>${esc(metrics.standing)}</span>
+          </div>
+        </div>
         <span class="badge ${student.profile_completed ? 'badge-success' : 'badge-warning'}">${student.profile_completed ? 'Profile Complete' : 'Profile Pending'}</span>
       </div>
-      <div class="detail-grid">
-        <div class="detail-item"><span class="detail-label">Student ID</span><span class="detail-value tabular-nums ${!student.student_id ? 'detail-empty' : ''}">${esc(student.student_id || 'Not assigned yet')}</span></div>
+      <div class="detail-grid" style="margin-bottom:22px">
+        <div class="detail-item"><span class="detail-label">Student ID</span><span class="detail-value font-mono ${!student.student_id ? 'detail-empty' : ''}">${esc(student.student_id || 'Not assigned yet')}</span></div>
         <div class="detail-item"><span class="detail-label">Course</span><span class="detail-value ${!student.course ? 'detail-empty' : ''}">${esc(student.course || 'Not specified')}</span></div>
         <div class="detail-item"><span class="detail-label">Year of Study</span><span class="detail-value tabular-nums ${!student.year_of_study ? 'detail-empty' : ''}">${student.year_of_study ? `Year ${esc(student.year_of_study)}` : 'Not specified'}</span></div>
         <div class="detail-item"><span class="detail-label">Date of Birth</span><span class="detail-value tabular-nums ${!student.date_of_birth ? 'detail-empty' : ''}">${esc(student.date_of_birth || 'Not provided')}</span></div>
@@ -1302,12 +1995,109 @@
         <div class="detail-item"><span class="detail-label">Registered On</span><span class="detail-value tabular-nums">${esc(formatDisplayDate(student.created_at))}</span></div>
         <div class="detail-item detail-item-full"><span class="detail-label">Address</span><span class="detail-value ${!student.address ? 'detail-empty' : ''}">${esc(student.address || 'Not provided')}</span></div>
       </div>
+      <div style="border-top:1px solid var(--border-color);padding-top:18px">
+        <h4 style="font-size:0.95rem;margin-bottom:10px;color:var(--text-secondary)">Digital Campus ID Pass</h4>
+        ${renderDigitalIdCard(student)}
+      </div>
     `;
     const footer = `
       <button type="button" class="btn btn-secondary" data-action="close-modal">Close</button>
       <button type="button" class="btn btn-primary" data-action="edit-student" data-id="${student.id}">Edit Record</button>
     `;
     openModal('Student Record Details', body, footer, false);
+  }
+
+  // ==========================================================================
+  // Command Palette (Admin Quick Jump)
+  // ==========================================================================
+
+  function getCommandItems(query) {
+    const q = (query || '').trim().toLowerCase();
+    const actions = [
+      { id: 'cmd-dash', type: 'action', title: 'Go to Admin Dashboard', sub: 'Analytics & cohort summary', cmd: 'nav:/admin/dashboard' },
+      { id: 'cmd-students', type: 'action', title: 'Go to Student Records', sub: 'Search, filter & bulk edit', cmd: 'nav:/admin/students' },
+      { id: 'cmd-add', type: 'action', title: 'Add New Student', sub: 'Open student creation form', cmd: 'add-student' },
+      { id: 'cmd-pdf', type: 'action', title: 'Download PDF Report', sub: 'Generate formatted A4 roster PDF', cmd: 'export-pdf' },
+      { id: 'cmd-csv', type: 'action', title: 'Export Roster CSV', sub: 'Download spreadsheet-ready CSV', cmd: 'export-csv' },
+      { id: 'cmd-theme', type: 'action', title: `Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} Mode`, sub: 'Toggle appearance theme', cmd: 'toggle-theme' }
+    ];
+
+    const students = getStudentsList().map((s) => ({
+      id: `stu-${s.id}`,
+      type: 'student',
+      studentId: s.id,
+      title: s.name,
+      sub: `${s.student_id || 'Pending ID'} · ${s.course || 'Undeclared'} · ${s.email}`,
+      cmd: `view:${s.id}`
+    }));
+
+    const all = [...actions, ...students];
+    if (!q) return all.slice(0, 10);
+    return all.filter((item) => item.title.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)).slice(0, 12);
+  }
+
+  function renderCommandPalette() {
+    const root = document.getElementById('modal-root');
+    if (!state.cmdOpen) return;
+    const items = getCommandItems(state.cmdQuery);
+    if (state.cmdActiveIdx >= items.length) state.cmdActiveIdx = 0;
+
+    root.innerHTML = `
+      <div class="cmd-backdrop" role="dialog" aria-modal="true" data-action="close-cmd-backdrop">
+        <div class="cmd-panel">
+          <div class="cmd-input-wrap">
+            <span style="color:var(--text-muted)">&#128269;</span>
+            <input id="cmd-palette-input" type="text" class="cmd-input" placeholder="Search students by name/ID or type a command..." value="${esc(state.cmdQuery)}" autocomplete="off" />
+            <button type="button" class="btn btn-ghost btn-sm" data-action="close-cmd">Esc</button>
+          </div>
+          <div class="cmd-list" id="cmd-palette-list">
+            ${items.length === 0 ? '<div style="padding:24px;text-align:center;color:var(--text-muted);font-size:0.9rem">No matching commands or students.</div>' : items.map((item, idx) => `
+              <button type="button" class="cmd-item ${idx === state.cmdActiveIdx ? 'active' : ''}" data-action="run-cmd" data-cmd="${esc(item.cmd)}">
+                <span>
+                  <div style="font-weight:600">${esc(item.title)}</div>
+                  <div class="cmd-item-sub">${esc(item.sub)}</div>
+                </span>
+                <span class="cmd-item-sub font-mono">${item.type === 'student' ? 'RECORD' : 'ACTION'}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    const input = document.getElementById('cmd-palette-input');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+
+  function executeCommandPaletteCmd(cmd) {
+    state.cmdOpen = false;
+    state.cmdQuery = '';
+    closeModal();
+    if (cmd.startsWith('nav:')) {
+      navigate(cmd.slice(4));
+    } else if (cmd === 'add-student') {
+      openStudentFormModal(null);
+    } else if (cmd === 'export-pdf') {
+      const admin = getSessionUser();
+      if (admin && admin.role === 'admin') {
+        const filename = downloadLatestStudentsPdf(admin);
+        state.banner = { type: 'success', message: `Downloaded latest student records PDF (${filename}).` };
+        render();
+      }
+    } else if (cmd === 'export-csv') {
+      const filename = downloadStudentsCsv(getStudentsList());
+      state.banner = { type: 'success', message: `Exported student directory CSV (${filename}).` };
+      render();
+    } else if (cmd === 'toggle-theme') {
+      toggleTheme();
+      render();
+    } else if (cmd.startsWith('view:')) {
+      const sid = Number(cmd.slice(5));
+      const student = getStudentsList().find((s) => s.id === sid);
+      if (student) openStudentDetailModal(student);
+    }
   }
 
   function openDeleteConfirmModal(student) {
@@ -1380,6 +2170,13 @@
       if (!user) return navigate('/student/login');
       if (user.role !== 'student') return navigate('/admin/dashboard');
       appEl.innerHTML = renderStudentDashboardView(user);
+      return;
+    }
+
+    if (route === '/student/academics') {
+      if (!user) return navigate('/student/login');
+      if (user.role !== 'student') return navigate('/admin/dashboard');
+      appEl.innerHTML = renderStudentAcademicsView(user);
       return;
     }
 
@@ -1636,13 +2433,65 @@
           password_hash: await hashPassword(values.password),
           role: 'student',
           ...prof.cleaned,
+          enrollments: [],
           created_at: now,
           updated_at: now
         });
+        syncStudentToApi('POST', { name, email, ...prof.cleaned });
         state.banner = { type: 'success', message: `Added student record for ${name}.` };
       }
       writeDb(db);
       closeModal();
+      render();
+      return;
+    }
+
+    if (form.id === 'student-course-form') {
+      const user = getSessionUser();
+      if (!user || user.role !== 'student') return navigate('/student/login');
+      const code = cleanText(values.code).toUpperCase();
+      const title = cleanText(values.title);
+      const credits = Number(values.credits);
+      const attendance = Number(values.attendance);
+      const grade = values.grade;
+
+      if (!code || code.length < 2 || code.length > 16 || !title || title.length < 2) {
+        state.banner = { type: 'error', message: 'Enter a valid course code (e.g. CS-340) and course title.' };
+        render();
+        return;
+      }
+      if (!Number.isInteger(credits) || credits < 1 || credits > 6) {
+        state.banner = { type: 'error', message: 'Credits must be a whole number between 1 and 6.' };
+        render();
+        return;
+      }
+      if (Number.isNaN(attendance) || attendance < 0 || attendance > 100) {
+        state.banner = { type: 'error', message: 'Attendance percentage must be between 0 and 100.' };
+        render();
+        return;
+      }
+      if (GRADE_POINTS[grade] === undefined) {
+        state.banner = { type: 'error', message: 'Select a valid letter grade.' };
+        render();
+        return;
+      }
+
+      const db = readDb();
+      const target = db.users.find((u) => u.id === user.id);
+      if (target) {
+        if (!Array.isArray(target.enrollments)) target.enrollments = [];
+        target.enrollments.push({
+          id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          code,
+          title,
+          credits,
+          grade,
+          attendance: Math.round(attendance)
+        });
+        target.updated_at = new Date().toISOString();
+        writeDb(db);
+      }
+      state.banner = { type: 'success', message: `Added ${code}: ${title} to your transcript.` };
       render();
       return;
     }
@@ -1680,7 +2529,7 @@
     }
   });
 
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const target = e.target.closest('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
@@ -1688,6 +2537,29 @@
     if (action === 'dismiss-banner') {
       state.banner = null;
       render();
+    } else if (action === 'toggle-theme') {
+      toggleTheme();
+      render();
+    } else if (action === 'seed-sample-cohort') {
+      const added = await seedSampleCohort();
+      state.banner = {
+        type: 'success',
+        message: added > 0
+          ? `Loaded ${added} sample students with course grades & digital IDs.`
+          : 'Sample cohort students are already loaded.'
+      };
+      render();
+    } else if (action === 'demo-student-login') {
+      await seedSampleCohort();
+      const db = readDb();
+      const sampleUser = db.users.find((u) => u.role === 'student');
+      if (sampleUser) {
+        setSessionUser(sampleUser.id);
+        navigate('/student/dashboard', {
+          type: 'info',
+          message: `Signed in to sample student portal (${sampleUser.name}). Explore your Digital ID Pass and Academics & GPA Planner!`
+        });
+      }
     } else if (action === 'toggle-pw') {
       const input = document.getElementById(target.dataset.target);
       if (input) {
@@ -1729,14 +2601,69 @@
         closeModal();
         openStudentFormModal(student);
       } else openDeleteConfirmModal(student);
+    } else if (action === 'download-id-card') {
+      const id = Number(target.dataset.id);
+      const db = readDb();
+      const raw = db.users.find((u) => u.id === id);
+      if (raw) downloadIdCardPng(sanitizeUserOutput(raw));
+    } else if (action === 'remove-course') {
+      const user = getSessionUser();
+      const cid = target.dataset.courseId;
+      if (!user || !cid) return;
+      const db = readDb();
+      const stu = db.users.find((u) => u.id === user.id);
+      if (stu && Array.isArray(stu.enrollments)) {
+        stu.enrollments = stu.enrollments.filter((c) => c.id !== cid);
+        stu.updated_at = new Date().toISOString();
+        writeDb(db);
+        state.banner = { type: 'info', message: 'Course removed from transcript.' };
+        render();
+      }
     } else if (action === 'confirm-delete') {
       const id = Number(target.dataset.id);
       const db = readDb();
       const deleted = db.users.find((u) => u.id === id && u.role === 'student');
       db.users = db.users.filter((u) => !(u.id === id && u.role === 'student'));
+      state.selectedIds.delete(id);
       writeDb(db);
       closeModal();
       state.banner = { type: 'success', message: deleted ? `Deleted record for ${deleted.name}.` : 'Record deleted.' };
+      render();
+    } else if (action === 'toggle-select-student') {
+      const id = Number(target.dataset.id);
+      if (target.checked) state.selectedIds.add(id);
+      else state.selectedIds.delete(id);
+      const region = document.getElementById('students-table-region');
+      if (region) region.innerHTML = renderStudentsDirectoryContent();
+    } else if (action === 'toggle-select-all') {
+      const { list } = getFilteredStudents();
+      const startIdx = (state.page - 1) * state.limit;
+      const paged = list.slice(startIdx, startIdx + state.limit);
+      paged.forEach((s) => {
+        if (target.checked) state.selectedIds.add(s.id);
+        else state.selectedIds.delete(s.id);
+      });
+      const region = document.getElementById('students-table-region');
+      if (region) region.innerHTML = renderStudentsDirectoryContent();
+    } else if (action === 'clear-selection') {
+      state.selectedIds.clear();
+      const region = document.getElementById('students-table-region');
+      if (region) region.innerHTML = renderStudentsDirectoryContent();
+    } else if (action === 'bulk-export-csv') {
+      const selected = getStudentsList().filter((s) => state.selectedIds.has(s.id));
+      if (selected.length > 0) {
+        const filename = downloadStudentsCsv(selected);
+        state.banner = { type: 'success', message: `Exported ${selected.length} selected students to ${filename}.` };
+        render();
+      }
+    } else if (action === 'bulk-delete') {
+      const count = state.selectedIds.size;
+      if (count === 0) return;
+      const db = readDb();
+      db.users = db.users.filter((u) => !(u.role === 'student' && state.selectedIds.has(u.id)));
+      state.selectedIds.clear();
+      writeDb(db);
+      state.banner = { type: 'success', message: `Deleted ${count} selected student record${count === 1 ? '' : 's'}.` };
       render();
     } else if (action === 'open-admin-settings') {
       const admin = getSessionUser();
@@ -1747,6 +2674,23 @@
       const filename = downloadLatestStudentsPdf(admin);
       state.banner = { type: 'success', message: `Downloaded latest student records PDF (${filename}).` };
       render();
+    } else if (action === 'export-csv') {
+      const filename = downloadStudentsCsv(getStudentsList());
+      state.banner = { type: 'success', message: `Exported student directory CSV (${filename}).` };
+      render();
+    } else if (action === 'open-cmd-palette') {
+      state.cmdOpen = true;
+      state.cmdQuery = '';
+      state.cmdActiveIdx = 0;
+      renderCommandPalette();
+    } else if (action === 'close-cmd') {
+      state.cmdOpen = false;
+      closeModal();
+    } else if (action === 'close-cmd-backdrop' && e.target === target) {
+      state.cmdOpen = false;
+      closeModal();
+    } else if (action === 'run-cmd') {
+      executeCommandPaletteCmd(target.dataset.cmd || '');
     } else if (action === 'clear-search') {
       state.search = '';
       state.page = 1;
@@ -1770,7 +2714,9 @@
   });
 
   document.addEventListener('input', (e) => {
-    if (e.target && e.target.id === 'student-search-input') {
+    const id = e.target && e.target.id;
+    if (!id) return;
+    if (id === 'student-search-input') {
       state.search = e.target.value;
       state.page = 1;
       clearTimeout(state.searchDebounceTimer);
@@ -1778,26 +2724,72 @@
         const region = document.getElementById('students-table-region');
         if (region) region.innerHTML = renderStudentsDirectoryContent();
       }, 150);
+    } else if (id === 'cmd-palette-input') {
+      state.cmdQuery = e.target.value;
+      state.cmdActiveIdx = 0;
+      renderCommandPalette();
+    } else if (id === 'sim-credits-range' || id === 'sim-gpa-range') {
+      if (id === 'sim-credits-range') state.simCredits = Number(e.target.value);
+      if (id === 'sim-gpa-range') state.simGpa = Number(e.target.value);
+      const user = getSessionUser();
+      if (user) {
+        const metrics = computeStudentMetrics(user);
+        const currentPoints = (metrics.gpa || 0) * metrics.totalCredits;
+        const projectedGpa =
+          metrics.totalCredits + state.simCredits > 0
+            ? (currentPoints + state.simGpa * state.simCredits) / (metrics.totalCredits + state.simCredits)
+            : state.simGpa;
+        const cl = document.getElementById('sim-credits-label');
+        const gl = document.getElementById('sim-gpa-label');
+        const pg = document.getElementById('sim-projected-gpa');
+        const pd = document.getElementById('sim-projected-delta');
+        if (cl) cl.textContent = String(state.simCredits);
+        if (gl) gl.textContent = state.simGpa.toFixed(2);
+        if (pg) pg.textContent = projectedGpa.toFixed(2);
+        if (pd) {
+          pd.textContent = metrics.gpa !== null
+            ? `${projectedGpa >= metrics.gpa ? '+' : ''}${(projectedGpa - metrics.gpa).toFixed(2)} change`
+            : 'Target baseline';
+        }
+      }
     }
   });
 
   document.addEventListener('change', (e) => {
-    const id = e.target && e.target.id;
+    const target = e.target;
+    if (!target) return;
+    if (target.dataset && target.dataset.action === 'change-course-grade') {
+      const user = getSessionUser();
+      const cid = target.dataset.courseId;
+      if (user && cid && GRADE_POINTS[target.value] !== undefined) {
+        const db = readDb();
+        const stu = db.users.find((u) => u.id === user.id);
+        const course = stu && Array.isArray(stu.enrollments) ? stu.enrollments.find((c) => c.id === cid) : null;
+        if (course) {
+          course.grade = target.value;
+          stu.updated_at = new Date().toISOString();
+          writeDb(db);
+          render();
+        }
+      }
+      return;
+    }
+    const id = target.id;
     if (!id) return;
     if (id === 'filter-course') {
-      state.courseFilter = e.target.value;
+      state.courseFilter = target.value;
       state.page = 1;
     } else if (id === 'filter-year') {
-      state.yearFilter = e.target.value;
+      state.yearFilter = target.value;
       state.page = 1;
     } else if (id === 'filter-status') {
-      state.statusFilter = e.target.value;
+      state.statusFilter = target.value;
       state.page = 1;
     } else if (id === 'sort-students') {
-      state.sortBy = e.target.value;
+      state.sortBy = target.value;
       state.page = 1;
     } else if (id === 'rows-per-page') {
-      state.limit = Number(e.target.value) || 10;
+      state.limit = Number(target.value) || 10;
       state.page = 1;
     } else {
       return;
@@ -1807,9 +2799,43 @@
   });
 
   document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const user = getSessionUser();
+      if (user && user.role === 'admin') {
+        e.preventDefault();
+        state.cmdOpen = !state.cmdOpen;
+        state.cmdQuery = '';
+        state.cmdActiveIdx = 0;
+        if (state.cmdOpen) renderCommandPalette();
+        else closeModal();
+      }
+      return;
+    }
+
+    if (state.cmdOpen) {
+      const items = getCommandItems(state.cmdQuery);
+      if (e.key === 'Escape') {
+        state.cmdOpen = false;
+        closeModal();
+      } else if (e.key === 'ArrowDown' && items.length > 0) {
+        e.preventDefault();
+        state.cmdActiveIdx = (state.cmdActiveIdx + 1) % items.length;
+        renderCommandPalette();
+      } else if (e.key === 'ArrowUp' && items.length > 0) {
+        e.preventDefault();
+        state.cmdActiveIdx = (state.cmdActiveIdx - 1 + items.length) % items.length;
+        renderCommandPalette();
+      } else if (e.key === 'Enter' && items[state.cmdActiveIdx]) {
+        e.preventDefault();
+        executeCommandPaletteCmd(items[state.cmdActiveIdx].cmd);
+      }
+      return;
+    }
+
     if (e.key === 'Escape') closeModal();
   });
 
+  initTheme();
   window.addEventListener('hashchange', render);
   window.addEventListener('DOMContentLoaded', render);
 })();
